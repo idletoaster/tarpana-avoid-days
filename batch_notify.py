@@ -5,31 +5,43 @@ import urllib.parse
 from email.mime.text import MIMEText
 from panchang_core import get_location_details, find_restricted_dates
 
-# Configure via GitHub Secrets or fallback defaults
-CITY = os.getenv("TARPANA_CITY", "Irvine, CA, USA")
-LOOKAHEAD_DAYS = int(os.getenv("TARPANA_DAYS", "30"))
-BDAY_MONTH = int(os.getenv("BDAY_MONTH", "1"))
-BDAY_DAY = int(os.getenv("BDAY_DAY", "1"))
-JANMA_NAKSHATRA = os.getenv("JANMA_NAKSHATRA", "None")
-JANMA_TITHI = os.getenv("JANMA_TITHI", "None")
+def get_env_or_default(key: str, default: str) -> str:
+    val = os.getenv(key, "").strip()
+    return val if val else default
+
+CITY = get_env_or_default("TARPANA_CITY", "Irvine, CA, USA")
+LOOKAHEAD_DAYS = int(get_env_or_default("TARPANA_DAYS", "30"))
+BDAY_MONTH = int(get_env_or_default("BDAY_MONTH", "1"))
+BDAY_DAY = int(get_env_or_default("BDAY_DAY", "1"))
+JANMA_NAKSHATRA = get_env_or_default("JANMA_NAKSHATRA", "None")
+JANMA_TITHI = get_env_or_default("JANMA_TITHI", "None")
 
 def format_message(today_local, rows):
-    header = f"🪔 Tarpana Restriction Alert for {CITY}\nWindow: {today_local} (+{LOOKAHEAD_DAYS} days)\n\n"
+    border = "=" * 60
+    header = (
+        f"{border}\n"
+        f"🪔 TARPANA RESTRICTION REPORT\n"
+        f"Location : {CITY}\n"
+        f"Window   : {today_local} (Next {LOOKAHEAD_DAYS} days)\n"
+        f"Birthday : Month {BDAY_MONTH}, Day {BDAY_DAY} (Annual)\n"
+        f"{border}\n"
+    )
     if not rows:
-        return header + "✅ No restricted dates in this window."
+        return header + "✅ No restricted dates in this window.\n" + border
     lines = []
     for r in rows:
         lines.append(
             f"• {r['Date']} ({r['Day']}) — {r['Restriction Reason']}\n"
             f"  Tithi: {r['Tithi (at Sunrise)']} | Nakshatra: {r['Nakshatra (at Sunrise)']}"
         )
-    return header + "\n".join(lines)
+    return header + "\n".join(lines) + f"\n{border}"
 
 def send_email(subject: str, body: str):
-    sender = os.getenv("GMAIL_USER")
-    password = os.getenv("GMAIL_APP_PASSWORD")
-    recipient = os.getenv("NOTIFY_EMAIL", sender)
+    sender = os.getenv("GMAIL_USER", "").strip()
+    password = os.getenv("GMAIL_APP_PASSWORD", "").strip()
+    recipient = os.getenv("NOTIFY_EMAIL", "").strip() or sender
     if not sender or not password:
+        print("ℹ️ Gmail secrets not set — skipping email.")
         return
 
     msg = MIMEText(body)
@@ -37,21 +49,22 @@ def send_email(subject: str, body: str):
     msg["From"] = sender
     msg["To"] = recipient
 
-    with smtplib.SMTP_SSL("://gmail.com", 465) as server:
+    with smtplib.SMTP_SSL("https://gmail.com", 465) as server:
         server.login(sender, password)
         server.send_message(msg)
-    print("Email notification sent.")
+    print("✅ Email notification sent.")
 
 def send_telegram(body: str):
-    token = os.getenv("TELEGRAM_BOT_TOKEN")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
+        print("ℹ️ Telegram secrets not set — skipping Telegram.")
         return
 
     url = f"https://telegram.org{token}/sendMessage"
     data = urllib.parse.urlencode({"chat_id": chat_id, "text": body}).encode("utf-8")
     urllib.request.urlopen(url, data=data)
-    print("Telegram notification sent.")
+    print("✅ Telegram notification sent.")
 
 if __name__ == "__main__":
     loc = get_location_details(CITY)
