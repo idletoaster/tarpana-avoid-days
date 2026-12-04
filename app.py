@@ -1,164 +1,92 @@
 import datetime
-import pytz
 import pandas as pd
 import streamlit as st
-import swisseph as swe
-from geopy.geocoders import Nominatim
-from timezonefinder import TimezoneFinder
-
-# Set Sidereal Mode to Lahiri (Chitra Paksha), standard for Drik Panchang
-swe.set_sid_mode(swe.SIDM_LAHIRI)
-
-TITHIS = [
-    "Shukla Pratipada", "Shukla Dwitiya", "Shukla Tritiya", "Shukla Chaturthi",
-    "Shukla Panchami", "Shukla Shashthi", "Shukla Saptami", "Shukla Ashtami",
-    "Shukla Navami", "Shukla Dashami", "Shukla Ekadashi", "Shukla Dwadashi",
-    "Shukla Trayodashi", "Shukla Chaturdashi", "Purnima",
-    "Krishna Pratipada", "Krishna Dwitiya", "Krishna Tritiya", "Krishna Chaturthi",
-    "Krishna Panchami", "Krishna Shashthi", "Krishna Saptami", "Krishna Ashtami",
-    "Krishna Navami", "Krishna Dashami", "Krishna Ekadashi", "Krishna Dwadashi",
-    "Krishna Trayodashi", "Krishna Chaturdashi", "Amavasya"
-]
-
-NAKSHATRAS = [
-    "Ashwini", "Bharani", "Krittika", "Rohini", "Mrigashira", "Ardra",
-    "Punarvasu", "Pushya", "Ashlesha", "Magha", "Purva Phalguni", "Uttara Phalguni",
-    "Hasta", "Chitra", "Swati", "Vishakha", "Anuradha", "Jyeshtha",
-    "Mula", "Purva Ashadha", "Uttara Ashadha", "Shravana", "Dhanishta",
-    "Shatabhisha", "Purva Bhadrapada", "Uttara Bhadrapada", "Revati"
-]
+from ics import Calendar, Event
+from panchang_core import TITHIS, NAKSHATRAS, get_location_details, find_restricted_dates
 
 @st.cache_data(show_spinner=False)
-def get_location_details(place_name: str):
-    geolocator = Nominatim(user_agent="tarpana_panchang_checker")
-    loc = geolocator.geocode(place_name)
-    if not loc:
-        return None
-    tf = TimezoneFinder()
-    tz_name = tf.timezone_at(lng=loc.longitude, lat=loc.latitude) or "UTC"
-    return {
-        "address": loc.address,
-        "lat": loc.latitude,
-        "lon": loc.longitude,
-        "tz": tz_name
-    }
+def cached_location(place: str):
+    return get_location_details(place)
 
-def get_sunrise_jd(year: int, month: int, day: int, lat: float, lon: float, tz_str: str):
-    local_tz = pytz.timezone(tz_str)
-    midnight_local = local_tz.localize(datetime.datetime(year, month, day, 0, 0, 0))
-    midnight_utc = midnight_local.astimezone(pytz.utc)
-    jd_start = swe.julday(
-        midnight_utc.year, midnight_utc.month, midnight_utc.day,
-        midnight_utc.hour + midnight_utc.minute / 60.0
-    )
-    geopos = (lon, lat, 0.0)
-    res, tret = swe.rise_trans(jd_start, swe.SUN, swe.CALC_RISE | swe.BIT_DISC_CENTER, geopos)
-    return tret[0] if res == 0 else jd_start + 0.25
+def build_ics_file(rows: list, city_label: str) -> str:
+    cal = Calendar()
+    for row in rows:
+        ev = Event()
+        ev.name = f"Avoid Sesame Tarpana ({row['Restriction Reason']})"
+        ev.begin = row["Date"]
+        ev.make_all_day()
+        ev.description = (
+            f"Location: {city_label}\n"
+            f"Tithi: {row['Tithi (at Sunrise)']}\n"
+            f"Nakshatra: {row['Nakshatra (at Sunrise)']}\n"
+            f"Reason: {row['Restriction Reason']}\n"
+            f"Note: Use plain water with akshatas instead of sesame seeds.\n"
+            f"Verify: {row['Drik Panchang URL']}"
+        )
+        cal.events.add(ev)
+    return cal.serialize()
 
-def get_panchang_at_jd(jd: float):
-    flags = swe.FLG_SWIEPH | swe.FLG_SIDEREAL
-    sun_lon = swe.calc_ut(jd, swe.SUN, flags)[0][0]
-    moon_lon = swe.calc_ut(jd, swe.MOON, flags)[0][0]
-
-    # Tithi: each is 12 degrees of Moon-Sun elongation
-    diff = (moon_lon - sun_lon) % 360.0
-    tithi_idx = int(diff // 12.0)  # 0 to 29
-    tithi_num_in_paksha = (tithi_idx % 15) + 1  # 1 to 15
-
-    # Nakshatra: each is 13 deg 20 min (360 / 27)
-    nak_idx = int(moon_lon // (360.0 / 27.0))
-
-    return {
-        "tithi_name": TITHIS[tithi_idx],
-        "tithi_num": tithi_num_in_paksha,
-        "nakshatra": NAKSHATRAS[nak_idx]
-    }
-
-def check_restrictions(date_obj: datetime.date, panchang: dict, bday_month: int, bday_day: int):
-    reasons = []
-    weekday = date_obj.weekday()  # Monday=0 ... Friday=4, Saturday=5, Sunday=6
-
-    # Rule 1: Sunday + Saptami (7th tithi)
-    if weekday == 6 and panchang["tithi_num"] == 7:
-        reasons.append("Sunday + Saptami Tithi")
-
-    # Rule 2: Friday + Nanda Tithi (1st, 6th, 11th)
-    if weekday == 4 and panchang["tithi_num"] in (1, 6, 11):
-        reasons.append(f"Friday + Nanda Tithi ({panchang['tithi_name']})")
-
-    # Rule 3: Sunday + Bharani, Krittika, or Magha
-    if weekday == 6 and panchang["nakshatra"] in ("Bharani", "Krittika", "Magha"):
-        reasons.append(f"Sunday + {panchang['nakshatra']} Nakshatra")
-
-    # Rule 4: User's Birthday
-    if date_obj.month == bday_month and date_obj.day == bday_day:
-        reasons.append("Your Birthday")
-
-    return reasons
-
-# --- Streamlit UI ---
 st.set_page_config(page_title="Tarpana Restriction Calendar", page_icon="🪔", layout="wide")
 st.title("🪔 Tarpana Restriction Date Finder (Drik Ganita)")
-st.caption("Identifies dates where sesame-seed Tarpana should be avoided for your selected city and lookahead window.")
+st.caption("Finds dates where sesame-seed Tarpana should be avoided (use plain water + akshatas instead).")
 
 with st.sidebar:
-    st.header("Settings")
+    st.header("1. Location & Lookahead")
     city_input = st.text_input("Location (City, State, Country)", value="Irvine, CA, USA")
-    period_label = st.selectbox(
-        "Forward Lookup Period",
-        options=["1 Month", "3 Months", "6 Months", "1 Year"],
-        index=1
-    )
+    period_label = st.selectbox("Forward Lookup Period", ["1 Month", "3 Months", "6 Months", "1 Year"], index=1)
     days_map = {"1 Month": 30, "3 Months": 90, "6 Months": 180, "1 Year": 365}
-    lookahead_days = days_map[period_label]
 
-    st.subheader("Personal Birthday Rule")
-    bday = st.date_input("Select your Birthday (Year is ignored)", value=datetime.date(1990, 1, 1))
+    st.header("2. Personal Birthday Rules")
+    use_gregorian = st.checkbox("Include Gregorian Birthday", value=True)
+    bday = st.date_input("Gregorian Birthday (Year ignored)", value=datetime.date(1990, 1, 1), disabled=not use_gregorian)
 
-loc_data = get_location_details(city_input)
+    janma_nak = st.selectbox("Janma Nakshatra (Optional)", ["None"] + NAKSHATRAS, index=0)
+    janma_tithi = st.selectbox("Janma Tithi (Optional)", ["None"] + TITHIS, index=0)
 
+loc_data = cached_location(city_input)
 if not loc_data:
-    st.error("Could not find that location. Try entering 'City, State, Country' (e.g., 'Irvine, CA, USA').")
+    st.error("Location not found. Try 'City, State, Country' (e.g., 'Irvine, CA, USA').")
     st.stop()
 
 st.info(f"**Location:** {loc_data['address']} | **Timezone:** `{loc_data['tz']}`")
 
-tz = pytz.timezone(loc_data["tz"])
-today_local = datetime.datetime.now(tz).date()
-restricted_rows = []
+today_local, rows = find_restricted_dates(
+    loc_data=loc_data,
+    lookahead_days=days_map[period_label],
+    bday_month=bday.month if use_gregorian else None,
+    bday_day=bday.day if use_gregorian else None,
+    janma_nakshatra=janma_nak,
+    janma_tithi=janma_tithi
+)
 
-for offset in range(lookahead_days + 1):
-    current_date = today_local + datetime.timedelta(days=offset)
-    jd_sunrise = get_sunrise_jd(
-        current_date.year, current_date.month, current_date.day,
-        loc_data["lat"], loc_data["lon"], loc_data["tz"]
-    )
-    panchang = get_panchang_at_jd(jd_sunrise)
-    reasons = check_restrictions(current_date, panchang, bday.month, bday.day)
+st.subheader(f"Restricted Dates ({period_label} starting {today_local})")
 
-    if reasons:
-        restricted_rows.append({
-            "Date": current_date.strftime("%Y-%m-%d"),
-            "Month": current_date.strftime("%B %Y"),
-            "Day": current_date.strftime("%A"),
-            "Tithi (at Sunrise)": panchang["tithi_name"],
-            "Nakshatra (at Sunrise)": panchang["nakshatra"],
-            "Restriction Reason": " & ".join(reasons),
-            "Verify on Drik Panchang": f"https://drikpanchang.com{current_date.strftime('%d/%m/%Y')}"
-        })
-
-st.subheader(f"Restricted Dates for Sesame Tarpana ({period_label} from {today_local})")
-if restricted_rows:
-    df = pd.DataFrame(restricted_rows)
+if rows:
+    df = pd.DataFrame(rows)
     st.dataframe(
         df,
         use_container_width=True,
         hide_index=True,
         column_config={
-            "Verify on Drik Panchang": st.column_config.LinkColumn("Drik Panchang Link", display_text="Open Date ↗")
+            "Drik Panchang URL": st.column_config.LinkColumn("Verify on Drik Panchang", display_text="Open Date ↗")
         }
     )
-    csv = df.to_csv(index=False).encode("utf-8")
-    st.download_button("⬇️ Download Dates as CSV", csv, f"tarpana_restricted_{city_input.split(',')[0]}.csv", "text/csv")
+
+    col1, col2 = st.columns(2)
+    with col1:
+        st.download_button(
+            "⬇️ Download CSV",
+            df.to_csv(index=False).encode("utf-8"),
+            file_name=f"tarpana_restricted_{city_input.split(',')[0].strip()}.csv",
+            mime="text/csv"
+        )
+    with col2:
+        ics_data = build_ics_file(rows, city_input)
+        st.download_button(
+            "📅 Download Calendar (.ics) for Google / Apple Cal",
+            ics_data.encode("utf-8"),
+            file_name=f"tarpana_restricted_{city_input.split(',')[0].strip()}.ics",
+            mime="text/calendar"
+        )
 else:
-    st.success("No restricted dates found in this period!")
+    st.success("No restricted dates found in this window!")
