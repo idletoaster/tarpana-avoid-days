@@ -1,0 +1,38 @@
+name: Weekly Tarpana Restriction Check
+
+on:
+  schedule:
+    # Runs every Sunday at 8:00 AM PST (16:00 UTC)
+    - cron: '0 16 * * 0'
+  # Allows you to click "Run workflow" manually anytime
+  workflow_dispatch:
+
+jobs:
+  check-and-notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run Tarpana check and send alert
+        env:
+          TARPANA_CITY: ${{ secrets.TARPANA_CITY }}
+          TARPANA_DAYS: ${{ secrets.TARPANA_DAYS }}
+          BDAY_MONTH: ${{ secrets.BDAY_MONTH }}
+          BDAY_DAY: ${{ secrets.BDAY_DAY }}
+          JANMA_NAKSHATRA: ${{ secrets.JANMA_NAKSHATRA }}
+          JANMA_TITHI: ${{ secrets.JANMA_TITHI }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python batch_notify.py
