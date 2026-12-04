@@ -2,10 +2,25 @@ name: Weekly Tarpana Restriction Check
 
 on:
   schedule:
-    # Runs every Sunday at 8:00 AM PST (16:00 UTC)
-    - cron: '0 16 * * 0'
-  # Allows you to click "Run workflow" manually anytime
+    - cron: '0 16 * * 0'  # Every Sunday at 8:00 AM PST
   workflow_dispatch:
+    inputs:
+      city:
+        description: 'City, State, Country (leave blank to use secret)'
+        required: false
+        default: ''
+      days:
+        description: 'Lookahead days (30, 90, 180, or 365)'
+        required: false
+        default: ''
+      bday_month:
+        description: 'Birth Month (1-12)'
+        required: false
+        default: ''
+      bday_day:
+        description: 'Birth Day (1-31)'
+        required: false
+        default: ''
 
 jobs:
   check-and-notify:
@@ -22,12 +37,12 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run Tarpana check and send alert
+      - name: Run Tarpana check and print report
         env:
-          TARPANA_CITY: ${{ secrets.TARPANA_CITY }}
-          TARPANA_DAYS: ${{ secrets.TARPANA_DAYS }}
-          BDAY_MONTH: ${{ secrets.BDAY_MONTH }}
-          BDAY_DAY: ${{ secrets.BDAY_DAY }}
+          TARPANA_CITY: ${{ github.event.inputs.city || secrets.TARPANA_CITY }}
+          TARPANA_DAYS: ${{ github.event.inputs.days || secrets.TARPANA_DAYS }}
+          BDAY_MONTH: ${{ github.event.inputs.bday_month || secrets.BDAY_MONTH }}
+          BDAY_DAY: ${{ github.event.inputs.bday_day || secrets.BDAY_DAY }}
           JANMA_NAKSHATRA: ${{ secrets.JANMA_NAKSHATRA }}
           JANMA_TITHI: ${{ secrets.JANMA_TITHI }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
