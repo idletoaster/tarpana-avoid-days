@@ -1,4 +1,4 @@
-import datetime
+import calendar
 import pandas as pd
 import streamlit as st
 from ics import Calendar, Event
@@ -36,12 +36,20 @@ with st.sidebar:
     period_label = st.selectbox("Forward Lookup Period", ["1 Month", "3 Months", "6 Months", "1 Year"], index=1)
     days_map = {"1 Month": 30, "3 Months": 90, "6 Months": 180, "1 Year": 365}
 
-    st.header("2. Personal Birthday Rules")
-    use_gregorian = st.checkbox("Include Gregorian Birthday", value=True)
-    bday = st.date_input("Gregorian Birthday (Year ignored)", value=datetime.date(1990, 1, 1), disabled=not use_gregorian)
+    st.header("2. Annual Birthday (Month & Day)")
+    use_gregorian = st.checkbox("Include Annual Birthday", value=True)
+    months = list(calendar.month_name)[1:]  # January .. December
+    col_m, col_d = st.columns(2)
+    with col_m:
+        selected_month_name = st.selectbox("Birth Month", months, index=0, disabled=not use_gregorian)
+    selected_month_num = months.index(selected_month_name) + 1
+    max_days = 29 if selected_month_num == 2 else calendar.monthrange(2024, selected_month_num)[1]
+    with col_d:
+        selected_day = st.selectbox("Birth Day", list(range(1, max_days + 1)), index=0, disabled=not use_gregorian)
 
-    janma_nak = st.selectbox("Janma Nakshatra (Optional)", ["None"] + NAKSHATRAS, index=0)
-    janma_tithi = st.selectbox("Janma Tithi (Optional)", ["None"] + TITHIS, index=0)
+    st.header("3. Lunar Birthday (Optional)")
+    janma_nak = st.selectbox("Janma Nakshatra", ["None"] + NAKSHATRAS, index=0)
+    janma_tithi = st.selectbox("Janma Tithi", ["None"] + TITHIS, index=0)
 
 loc_data = cached_location(city_input)
 if not loc_data:
@@ -53,8 +61,8 @@ st.info(f"**Location:** {loc_data['address']} | **Timezone:** `{loc_data['tz']}`
 today_local, rows = find_restricted_dates(
     loc_data=loc_data,
     lookahead_days=days_map[period_label],
-    bday_month=bday.month if use_gregorian else None,
-    bday_day=bday.day if use_gregorian else None,
+    bday_month=selected_month_num if use_gregorian else None,
+    bday_day=selected_day if use_gregorian else None,
     janma_nakshatra=janma_nak,
     janma_tithi=janma_tithi
 )
