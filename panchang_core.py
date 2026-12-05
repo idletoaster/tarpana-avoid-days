@@ -116,8 +116,7 @@ def find_restricted_dates(
 
         if reasons:
             date_param = current_date.strftime("%d/%m/%Y")
-            base = "https://drikpanchang.com"
-            drik_url = f"{base}?date={date_param}"
+            drik_url = "/".join(["https://www.drikpanchang.com", "panchang", f"day-panchang.html?date={date_param}"])
 
             restricted_rows.append({
                 "Date": current_date.strftime("%Y-%m-%d"),
